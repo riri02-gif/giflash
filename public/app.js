@@ -73,6 +73,7 @@
     currentPromptId = null;
     saveRoom("");
     $("roomTag").hidden = true;
+    $("adultTag").hidden = true;
     $("timer").hidden = true;
     show("s-menu");
     if (msg) toast(msg);
@@ -106,6 +107,9 @@
       goMenu();
     });
   }
+  $("adultToggle").addEventListener("change", (e) => {
+    socket.emit("setAdult", { on: e.target.checked });
+  });
   $("startBtn").addEventListener("click", () => {
     socket.emit("start", null, (r) => {
       if (r?.error) $("lobbyErr").textContent = r.error;
@@ -117,7 +121,7 @@
     const grid = $("gifGrid");
     grid.replaceChildren(el("p", "empty", "Loading GIFs…"));
     try {
-      const r = await fetch("/api/gifs?q=" + encodeURIComponent(q || ""));
+      const r = await fetch("/api/gifs?q=" + encodeURIComponent(q || "") + "&room=" + encodeURIComponent(state?.code || ""));
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || "Search failed");
       grid.replaceChildren();
@@ -172,7 +176,9 @@
       if (next.id !== currentPromptId) {
         currentPromptId = next.id;
         selectedGif = null;
-        $("answerCount").textContent = `Round ${state.round} · prompt ${mine.indexOf(next) + 1} of ${mine.length}`;
+        $("answerCount").textContent = state.tiebreak
+          ? "Tiebreaker! Pick your best GIF"
+          : `Round ${state.round} · prompt ${mine.indexOf(next) + 1} of ${mine.length}`;
         $("answerPrompt").textContent = next.text;
         setPromptImg($("answerImg"), next.image);
         $("searchIn").value = "";
@@ -185,6 +191,9 @@
       currentPromptId = null;
       $("answerBox").hidden = true;
       $("answerWait").hidden = false;
+      $("answerWaitTitle").textContent = state.tiebreak && !mine.length
+        ? "Tiebreaker! The tied players are picking their GIFs…"
+        : "Done! Waiting for everyone else…";
       const list = $("doneList");
       list.replaceChildren();
       for (const p of state.players) {
@@ -243,10 +252,65 @@
     $("voteTag").textContent = reveal && m.result?.tag ? m.result.tag : "";
   }
 
+  /* ---------- tiebreaker vote ---------- */
+  let tbKey = "";
+  function renderTb() {
+    const t = state.tb;
+    const reveal = state.phase === "tbReveal";
+    $("tbPrompt").textContent = t.text;
+    const box = $("tbChoices");
+    const key = t.id + ":" + t.gifs.length;
+    if (key !== tbKey) {
+      tbKey = key;
+      box.replaceChildren();
+      t.gifs.forEach((g, i) => {
+        const b = el("button", "choice");
+        b.type = "button";
+        const img = el("img");
+        img.alt = "Tiebreaker answer";
+        const url = g ? safeUrl(g.url) : "";
+        if (url) img.src = url;
+        else b.classList.add("blank");
+        b.append(img, el("div", "res"));
+        b.addEventListener("click", () => {
+          if (state.phase !== "tbVote" || state.tb.myVote !== null || i === state.tb.mine) return;
+          socket.emit("tbVote", { index: i });
+          b.classList.add("picked");
+          for (const x of box.children) x.disabled = true;
+          $("tbNote").textContent = "Vote locked in!";
+        });
+        box.append(b);
+      });
+    }
+    const best = t.result ? Math.max(...t.result.pts) : 0;
+    [...box.children].forEach((b, i) => {
+      b.disabled = reveal || t.myVote !== null || i === t.mine;
+      b.classList.toggle("picked", t.myVote === i);
+      b.classList.toggle("dim", reveal && !!t.result && t.result.pts[i] < best);
+      const res = b.querySelector(".res");
+      res.replaceChildren();
+      res.classList.toggle("show", reveal || i === t.mine);
+      if (reveal && t.result) {
+        res.append(el("span", "", `${t.result.names[i]} · ♥ ${t.result.votes[i]}`), el("span", "pts", `+${t.result.pts[i]}`));
+      } else if (i === t.mine) {
+        res.append(el("span", "", "Your GIF"));
+      }
+    });
+    if (reveal) $("tbNote").textContent = "";
+    else if (t.myVote !== null) $("tbNote").textContent = "Vote locked in!";
+    else $("tbNote").textContent = t.mine >= 0 ? "Vote for the other GIF you like best!" : "Tap the funniest GIF to break the tie!";
+  }
+
   /* ---------- scores ---------- */
   function renderScores() {
     const final = state.phase === "final";
-    $("scoreTitle").textContent = final ? `${state.board[0]?.name} wins! 🏆` : `Scores after round ${state.round}`;
+    const tie = state.phase === "tie";
+    const w = state.winners || [];
+    $("scoreTitle").textContent = tie
+      ? "It's a tie! 😱"
+      : final
+        ? (w.length > 1 ? `${w.join(" & ")} share the win! 🏆` : `${w[0] || state.board[0]?.name} wins! 🏆`)
+        : `Scores after round ${state.round}`;
     const board = $("board");
     board.replaceChildren();
     for (const p of state.board) {
@@ -259,7 +323,9 @@
       );
       board.append(li);
     }
-    $("scoreNote").textContent = final
+    $("scoreNote").textContent = tie
+      ? `Tiebreaker: ${state.tied.join(" vs ")}. They each pick a GIF, and everyone votes.`
+      : final
       ? "Room closes in a few seconds, and everyone goes back to the menu."
       : `Round ${state.round + 1} is worth ${state.round + 1}× points!`;
     $("menuBtn").hidden = !final;
@@ -277,6 +343,9 @@
       list.append(li);
     }
     const isVip = state.vip === state.me;
+    $("adultRow").hidden = !isVip;
+    $("adultToggle").checked = !!state.adult;
+    $("adultNote").hidden = isVip || !state.adult;
     $("startBtn").hidden = !isVip;
     $("startBtn").disabled = state.players.length < 3;
     $("startBtn").textContent = state.players.length < 3 ? `Need ${3 - state.players.length} more` : "Everybody's in, start!";
@@ -290,11 +359,13 @@
     deadline = Date.now() + s.msLeft;
     $("roomTag").hidden = false;
     $("roomTag").textContent = s.code;
+    $("adultTag").hidden = !s.adult;
     $("timer").hidden = s.phase === "lobby";
     $("lobbyErr").textContent = "";
     if (s.phase === "lobby") { show("s-lobby"); renderLobby(); }
     else if (s.phase === "answer") { show("s-answer"); renderAnswer(); }
     else if (s.phase === "vote" || s.phase === "reveal") { show("s-vote"); renderVote(); }
+    else if (s.phase === "tbVote" || s.phase === "tbReveal") { show("s-tb"); renderTb(); }
     else { show("s-scores"); renderScores(); }
     if (prevPhase !== s.phase && s.phase !== "answer") window.scrollTo(0, 0);
   });
