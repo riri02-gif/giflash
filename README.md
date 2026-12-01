@@ -34,6 +34,11 @@ Open http://localhost:3000. To play with phones on the same Wi-Fi, open `http://
 
 On Render's free plan the site falls asleep when nobody's using it, so the first load can take about 30 seconds.
 
+## GIPHY limits
+A new (beta) GIPHY key allows 100 calls per hour. The game stays under that: it reuses searches for 12 hours, uses about 1 call per game for GIF prompts, and stops at 90 calls an hour. When it's out, players see older results or trending GIFs instead of an error.
+
+Once GIPHY approves your production key, add `GIPHY_HOURLY_LIMIT` = `10000` in Render's Environment settings.
+
 ## Change things
 - **Timers:** environment variables `T_ANSWER`, `T_VOTE`, `T_REVEAL`, `T_SCORES`, `T_FINAL` (seconds)
 - **How many prompts are GIFs:** `IMAGE_PROMPT_SHARE` (default `0.4`; `0` for text only, `1` for all GIFs)

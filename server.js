@@ -37,7 +37,32 @@ app.use(express.static(path.join(__dirname, "public")));
 
 // Cache results so repeated searches don't use up your GIPHY rate limit.
 const gifCache = new Map(); // query -> { at, results }
-const CACHE_MS = 60 * 60 * 1000;
+const CACHE_MS = 12 * 60 * 60 * 1000; // searches are reused for 12 hours
+const TRENDING_CACHE_MS = 2 * 60 * 60 * 1000; // trending refreshes every 2 hours
+
+// GIPHY beta keys allow 100 calls per hour. Stay under it, and back off if GIPHY says we're over.
+// When your production key is approved, set GIPHY_HOURLY_LIMIT to something big (like 10000) in Render.
+const HOURLY_LIMIT = Number(process.env.GIPHY_HOURLY_LIMIT || 90);
+const callTimes = [];
+let blockedUntil = 0;
+
+class GiphyBusy extends Error {}
+
+async function giphyCall(endpoint, params) {
+  const now = Date.now();
+  while (callTimes.length && now - callTimes[0] > 60 * 60 * 1000) callTimes.shift();
+  if (now < blockedUntil || callTimes.length >= HOURLY_LIMIT) throw new GiphyBusy("GIPHY hourly limit reached");
+  callTimes.push(now);
+  params.set("api_key", GIPHY_KEY);
+  const r = await fetch(`https://api.giphy.com/v1/gifs/${endpoint}?${params}`, { signal: AbortSignal.timeout(5000) });
+  if (r.status === 429) {
+    blockedUntil = now + 15 * 60 * 1000;
+    console.log("GIPHY rate limit hit; pausing GIPHY calls for 15 minutes.");
+    throw new GiphyBusy("GIPHY rate limited");
+  }
+  if (!r.ok) throw new Error(`GIPHY said ${r.status}`);
+  return r.json();
+}
 const ipHits = new Map(); // ip -> { start, count }
 
 function rateLimited(ip) {
@@ -61,24 +86,32 @@ function slimGif(g) {
 app.get("/api/gifs", async (req, res) => {
   if (!GIPHY_KEY) return res.status(503).json({ error: "This server has no GIPHY_API_KEY set." });
   if (rateLimited(req.ip)) return res.status(429).json({ error: "Slow down a little!" });
-  const q = String(req.query.q || "").trim().toLowerCase().slice(0, 50);
+  const q = String(req.query.q || "").trim().toLowerCase().replace(/\s+/g, " ").slice(0, 50);
   const rating = ratingFor(rooms.get(String(req.query.room || "").toUpperCase()));
   const key = rating + ":" + (q || "__trending__");
+  const maxAge = q ? CACHE_MS : TRENDING_CACHE_MS;
   const hit = gifCache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return res.json({ results: hit.results });
+  if (hit && Date.now() - hit.at < maxAge) return res.json({ results: hit.results });
   try {
-    const params = new URLSearchParams({ api_key: GIPHY_KEY, limit: "24", rating });
+    const params = new URLSearchParams({ limit: "50", rating });
     if (q) params.set("q", q);
-    const endpoint = q ? "search" : "trending";
-    const r = await fetch(`https://api.giphy.com/v1/gifs/${endpoint}?${params}`, { signal: AbortSignal.timeout(5000) });
-    if (!r.ok) return res.status(502).json({ error: `GIPHY said ${r.status}` });
-    const data = await r.json();
+    const data = await giphyCall(q ? "search" : "trending", params);
     const results = (data.data || []).map(slimGif).filter(Boolean);
     gifCache.set(key, { at: Date.now(), results });
-    if (gifCache.size > 1000) gifCache.delete(gifCache.keys().next().value);
+    if (gifCache.size > 3000) gifCache.delete(gifCache.keys().next().value);
     res.json({ results });
   } catch (e) {
-    res.status(502).json({ error: "Couldn't reach GIPHY." });
+    // Out of searches for now: show older results for this search, or trending, instead of an error
+    const fallback = hit || gifCache.get(rating + ":__trending__");
+    if (fallback && fallback.results.length) {
+      return res.json({
+        results: fallback.results,
+        notice: hit ? "" : "GIF search is taking a short break. Pick from these, or try a word someone already searched.",
+      });
+    }
+    res.status(502).json({
+      error: e instanceof GiphyBusy ? "GIF search is taking a short break (hourly limit). Try again in a few minutes." : "Couldn't reach GIPHY.",
+    });
   }
 });
 
@@ -108,16 +141,20 @@ function slimPromptGif(g) {
 async function fetchPromptGifs(source, rating) {
   const cacheKey = rating + ":" + source;
   const hit = promptGifCache.get(cacheKey);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.gifs;
-  const params = new URLSearchParams({ api_key: GIPHY_KEY, limit: "50", rating });
+  if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000) return hit.gifs;
+  const params = new URLSearchParams({ limit: "50", rating });
   let endpoint = "trending";
   if (source !== "__trending__") {
     endpoint = "search";
     params.set("q", source);
   }
-  const r = await fetch(`https://api.giphy.com/v1/gifs/${endpoint}?${params}`, { signal: AbortSignal.timeout(5000) });
-  if (!r.ok) throw new Error("GIPHY " + r.status);
-  const data = await r.json();
+  let data;
+  try {
+    data = await giphyCall(endpoint, params);
+  } catch (e) {
+    if (hit) return hit.gifs; // older GIFs are better than none
+    throw e;
+  }
   const gifs = (data.data || []).map(slimPromptGif).filter(Boolean);
   promptGifCache.set(cacheKey, { at: Date.now(), gifs });
   return gifs;
@@ -126,13 +163,17 @@ async function fetchPromptGifs(source, rating) {
 // Pick `count` fresh GIFs for prompts. Returns fewer (or none) if GIPHY is unavailable.
 async function pickPromptGifs(room, count) {
   if (!GIPHY_KEY || count <= 0) return [];
-  const sources = ["__trending__", ...shuffle(IMAGE_PROMPT_SEARCHES).slice(0, 2)];
+  // Start with trending, and only look up more searches if we still need GIFs
+  const sources = ["__trending__", ...shuffle(IMAGE_PROMPT_SEARCHES)];
   let all = [];
   for (const src of sources) {
+    const unused = new Set(all.filter((g) => !room.usedPromptGifs.has(g.id)).map((g) => g.id));
+    if (unused.size >= count * 2) break;
     try {
       all = all.concat(await fetchPromptGifs(src, ratingFor(room)));
     } catch (e) {
       console.log("Couldn't load prompt GIFs:", e.message);
+      break;
     }
   }
   const seen = new Set();
@@ -259,6 +300,7 @@ function view(room, pid) {
       canVote: room.phase === "vote" && !pr.authors.includes(pid) && !!me,
       myVote: pr.votes[pid] ?? null,
       votedCount: Object.keys(pr.votes).length,
+      voterTotal: connectedPlayers(room).filter((p) => !pr.authors.includes(p.id)).length,
     };
     if (room.phase === "reveal") base.matchup.result = pr.result;
   }
@@ -273,6 +315,8 @@ function view(room, pid) {
       gifs: pr.order.map((a) => pr.answers[a]),
       mine: pr.order.indexOf(pid),
       myVote: pr.votes[pid] !== undefined ? pr.order.indexOf(pr.votes[pid]) : null,
+      votedCount: Object.keys(pr.votes).length,
+      voterTotal: connectedPlayers(room).length,
       result: room.phase === "tbReveal" ? pr.result : null,
     };
   }
