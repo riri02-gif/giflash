@@ -75,6 +75,7 @@
     $("roomTag").hidden = true;
     $("adultTag").hidden = true;
     $("timer").hidden = true;
+    $("timerNum").hidden = true;
     show("s-menu");
     if (msg) toast(msg);
   }
@@ -125,6 +126,7 @@
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || "Search failed");
       grid.replaceChildren();
+      if (data.notice) grid.append(el("p", "notice", data.notice));
       if (!data.results.length) return grid.append(el("p", "empty", "No GIFs found. Try other words."));
       for (const g of data.results) {
         const url = safeUrl(g.url);
@@ -218,6 +220,29 @@
     });
   }
 
+  // Big banner at the top of voting screens: VOTE! / Voted / Your GIF is up
+  let lastBannerMode = "";
+  function setBanner(screenId, mode, voted, total) {
+    const b = document.querySelector(`#${screenId} .banner`);
+    b.hidden = mode === "hide";
+    if (b.hidden) return;
+    const text = {
+      vote: ["VOTE!", "Tap the GIF you think is funnier"],
+      voted: ["VOTED ✓", "Waiting for everyone else…"],
+      yours: ["YOUR GIF IS UP 👀", "You can't vote on this one. Sit tight!"],
+    }[mode];
+    b.className = "banner " + mode;
+    b.querySelector(".banner-big").textContent = text[0];
+    b.querySelector(".banner-sub").textContent = text[1];
+    b.querySelector(".banner-count").textContent = `${voted} of ${total} ${total === 1 ? "vote" : "votes"} in`;
+    const dots = b.querySelector(".dots");
+    dots.replaceChildren(...Array.from({ length: total }, (_, i) => el("span", i < voted ? "on" : "")));
+    if (mode === "vote" && lastBannerMode !== "vote") {
+      try { navigator.vibrate?.(120); } catch (e) {}
+    }
+    lastBannerMode = mode;
+  }
+
   function renderVote() {
     const m = state.matchup;
     $("voteCount").textContent = `Round ${state.round} · matchup ${m.n} of ${m.of}`;
@@ -246,9 +271,8 @@
         if (r.pts[i] < r.pts[1 - i]) c.classList.add("dim");
       }
     });
-    if (reveal) $("voteNote").textContent = "";
-    else if (m.canVote) $("voteNote").textContent = m.myVote === null ? "Tap your favorite!" : "Vote locked in!";
-    else $("voteNote").textContent = "One of these is yours. Sit tight while others vote!";
+    $("voteNote").textContent = "";
+    setBanner("s-vote", reveal ? "hide" : !m.canVote ? "yours" : m.myVote === null ? "vote" : "voted", m.votedCount, m.voterTotal);
     $("voteTag").textContent = reveal && m.result?.tag ? m.result.tag : "";
   }
 
@@ -296,9 +320,8 @@
         res.append(el("span", "", "Your GIF"));
       }
     });
-    if (reveal) $("tbNote").textContent = "";
-    else if (t.myVote !== null) $("tbNote").textContent = "Vote locked in!";
-    else $("tbNote").textContent = t.mine >= 0 ? "Vote for the other GIF you like best!" : "Tap the funniest GIF to break the tie!";
+    $("tbNote").textContent = !reveal && t.myVote === null && t.mine >= 0 ? "Vote for a GIF that isn't yours." : "";
+    setBanner("s-tb", reveal ? "hide" : t.myVote === null ? "vote" : "voted", t.votedCount, t.voterTotal);
   }
 
   /* ---------- scores ---------- */
@@ -361,6 +384,7 @@
     $("roomTag").textContent = s.code;
     $("adultTag").hidden = !s.adult;
     $("timer").hidden = s.phase === "lobby";
+    $("timerNum").hidden = s.phase === "lobby";
     $("lobbyErr").textContent = "";
     if (s.phase === "lobby") { show("s-lobby"); renderLobby(); }
     else if (s.phase === "answer") { show("s-answer"); renderAnswer(); }

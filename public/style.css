@@ -48,6 +48,10 @@ body {
 }
 
 .tags { display: flex; gap: 6px; align-items: center; }
+.time-tag {
+  font-weight: 800; font-size: 14px; min-width: 40px; text-align: center; padding: 6px 10px; border-radius: 999px;
+  background: var(--card2); border: 1px solid var(--line); font-variant-numeric: tabular-nums;
+}
 .adult-tag {
   font-weight: 800; font-size: 13px; padding: 6px 10px; border-radius: 999px; color: #fff; background: var(--red);
 }
@@ -75,11 +79,6 @@ body {
 /* Timer */
 .timer { position: sticky; top: calc(55px + env(safe-area-inset-top)); z-index: 5; height: 3px; background: var(--line); }
 #timerBar { height: 100%; width: 100%; background: var(--grad); transition: width .25s linear; }
-#timerNum {
-  position: absolute; right: 12px; top: 10px; font-size: 13px; font-weight: 700;
-  background: var(--card2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px;
-  font-variant-numeric: tabular-nums;
-}
 
 main { max-width: 520px; margin: 0 auto; padding: 16px 16px 48px; }
 .screen { animation: rise .22s ease-out; }
@@ -168,7 +167,24 @@ input:focus { outline: none; border-color: #555; box-shadow: 0 0 0 2px rgba(0, 1
 }
 .grid img { display: block; width: 100%; height: auto; }
 .grid .empty { column-span: all; text-align: center; padding: 48px 10px; color: var(--muted); }
-.giphy { font-size: 12px; color: var(--muted); text-align: right; margin: 4px 0 90px; }
+/* "Powered by GIPHY" sits right under the search bar so it's always visible */
+.giphy { display: flex; justify-content: flex-end; margin: -2px 0 0; }
+.home-giphy { justify-content: center; margin: 20px 0 0; }
+
+/* Search bar + "Powered by GIPHY" stay pinned while you scroll through GIFs */
+.search-dock {
+  position: sticky; top: calc(58px + env(safe-area-inset-top)); z-index: 3;
+  margin: 0 -16px 10px; padding: 10px 16px 10px;
+  background: rgba(0, 0, 0, .94); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.search-dock .search { margin-bottom: 8px; }
+.giphy-mark {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: #fff;
+  background: #121212; border: 1px solid #3a3a3a; border-radius: 6px; padding: 5px 10px; letter-spacing: .2px;
+}
+.giphy-mark b { font-weight: 900; letter-spacing: .5px; }
+.grid-end { height: 90px; }
+.grid .notice { column-span: all; margin: 0 0 8px; padding: 10px 12px; border-radius: 10px; background: var(--card2); border: 1px solid var(--line); color: var(--muted); font-size: 14px; }
 .lock {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 4;
   padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
@@ -230,3 +246,25 @@ input:focus { outline: none; border-color: #555; box-shadow: 0 0 0 2px rgba(0, 1
 @media (max-width: 360px) {
   .players { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* Voting banner */
+.banner {
+  position: sticky; top: calc(62px + env(safe-area-inset-top)); z-index: 3;
+  text-align: center; border-radius: var(--radius); padding: 14px 16px 12px; margin: 18px 0 14px;
+  border: 1px solid var(--line); background: var(--card);
+}
+.banner-big { font-size: clamp(40px, 13vw, 56px); font-weight: 900; line-height: 1; letter-spacing: 1px; }
+.banner-sub { font-size: 14px; color: var(--muted); margin-top: 6px; }
+.banner.vote { background: var(--grad); border-color: transparent; box-shadow: 0 8px 28px rgba(214, 41, 118, .35); animation: pulse 1.4s ease-in-out infinite; }
+.banner.vote .banner-big { color: #fff; text-shadow: 0 2px 10px rgba(0, 0, 0, .25); }
+.banner.vote .banner-sub { color: rgba(255, 255, 255, .92); font-weight: 600; }
+.banner.voted .banner-big { color: #58c322; font-size: clamp(30px, 10vw, 42px); }
+.banner.yours .banner-big { font-size: clamp(26px, 8.5vw, 36px); }
+.banner-count { font-size: 13px; font-weight: 700; margin-top: 8px; color: var(--ink); }
+.banner.vote .banner-count { color: #fff; }
+.dots { display: flex; justify-content: center; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.dots span { width: 10px; height: 10px; border-radius: 50%; background: rgba(255, 255, 255, .22); }
+.dots span.on { background: #fff; }
+.banner.voted .dots span.on, .banner.yours .dots span.on { background: #58c322; }
+@keyframes pulse { 50% { transform: scale(1.025); } }
+@media (prefers-reduced-motion: reduce) { .banner.vote { animation: none; } }

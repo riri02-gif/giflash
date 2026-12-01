@@ -13,12 +13,13 @@
 <header class="top">
   <span class="logo">Giflash</span>
   <span class="tags">
+    <span id="timerNum" class="time-tag" hidden></span>
     <span id="adultTag" class="adult-tag" hidden>18+</span>
     <span id="roomTag" class="room-tag" hidden></span>
   </span>
 </header>
 
-<div id="timer" class="timer" hidden><div id="timerBar"></div><span id="timerNum"></span></div>
+<div id="timer" class="timer" hidden><div id="timerBar"></div></div>
 
 <main>
   <!-- MENU -->
@@ -33,6 +34,7 @@
       <button class="btn ghost" type="button" id="createBtn">Create a new room</button>
       <p id="menuErr" class="err" role="alert"></p>
     </form>
+    <p class="giphy home-giphy"><span class="giphy-mark">GIFs powered by <b>GIPHY</b></span></p>
   </section>
 
   <!-- LOBBY -->
@@ -60,12 +62,17 @@
       <p class="label" id="answerCount"></p>
       <img id="answerImg" class="prompt-img" alt="GIF prompt" hidden>
       <h2 id="answerPrompt" class="prompt"></h2>
-      <form id="searchForm" class="search">
-        <input id="searchIn" placeholder="Search GIFs" maxlength="50" enterkeyhint="search">
-        <button class="btn" type="submit">Search</button>
-      </form>
+      <div class="search-dock">
+        <form id="searchForm" class="search">
+          <input id="searchIn" placeholder="Search GIFs" maxlength="50" enterkeyhint="search">
+          <button class="btn" type="submit">Search</button>
+        </form>
+        <p class="giphy" id="giphyAttr">
+          <span class="giphy-mark">Powered by <b>GIPHY</b></span>
+        </p>
+      </div>
       <div id="gifGrid" class="grid"></div>
-      <p class="giphy">Powered by GIPHY</p>
+      <div class="grid-end"></div>
       <div class="lock">
         <button id="lockBtn" class="btn big" disabled>Pick a GIF</button>
       </div>
@@ -78,6 +85,12 @@
 
   <!-- VOTE / REVEAL -->
   <section id="s-vote" class="screen" hidden>
+    <div class="banner" hidden>
+      <div class="banner-big"></div>
+      <div class="banner-sub"></div>
+      <div class="banner-count"></div>
+      <div class="dots" aria-hidden="true"></div>
+    </div>
     <p class="label" id="voteCount"></p>
     <img id="voteImg" class="prompt-img small" alt="GIF prompt" hidden>
     <h2 id="votePrompt" class="prompt"></h2>
@@ -92,6 +105,12 @@
 
   <!-- TIEBREAKER VOTE -->
   <section id="s-tb" class="screen" hidden>
+    <div class="banner" hidden>
+      <div class="banner-big"></div>
+      <div class="banner-sub"></div>
+      <div class="banner-count"></div>
+      <div class="dots" aria-hidden="true"></div>
+    </div>
     <p class="label">Tiebreaker!</p>
     <h2 id="tbPrompt" class="prompt"></h2>
     <div id="tbChoices" class="versus"></div>
