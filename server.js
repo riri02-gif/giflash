@@ -10,12 +10,16 @@ const PROMPTS = require("./prompts");
 
 const PORT = process.env.PORT || 3000;
 const GIPHY_KEY = process.env.GIPHY_API_KEY || "";
-const RATING = process.env.GIPHY_RATING || "pg-13";
+const RATING = process.env.GIPHY_RATING || "pg-13"; // normal games
+const ADULT_RATING = process.env.GIPHY_ADULT_RATING || "r"; // 18+ mode games
+const ratingFor = (room) => (room && room.adult ? ADULT_RATING : RATING);
 
 // Game settings (seconds)
 const MIN_PLAYERS = 3;
 const MAX_PLAYERS = 8;
 const ROUNDS = 3;
+const MAX_TIEBREAKS = 3; // after this many tiebreakers, tied players share the win
+const TIEBREAK_POINTS = 500; // per vote in a tiebreaker
 const T_ANSWER = Number(process.env.T_ANSWER || 90);
 const T_VOTE = Number(process.env.T_VOTE || 25);
 const T_REVEAL = Number(process.env.T_REVEAL || 7);
@@ -58,11 +62,12 @@ app.get("/api/gifs", async (req, res) => {
   if (!GIPHY_KEY) return res.status(503).json({ error: "This server has no GIPHY_API_KEY set." });
   if (rateLimited(req.ip)) return res.status(429).json({ error: "Slow down a little!" });
   const q = String(req.query.q || "").trim().toLowerCase().slice(0, 50);
-  const key = q || "__trending__";
+  const rating = ratingFor(rooms.get(String(req.query.room || "").toUpperCase()));
+  const key = rating + ":" + (q || "__trending__");
   const hit = gifCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return res.json({ results: hit.results });
   try {
-    const params = new URLSearchParams({ api_key: GIPHY_KEY, limit: "24", rating: RATING });
+    const params = new URLSearchParams({ api_key: GIPHY_KEY, limit: "24", rating });
     if (q) params.set("q", q);
     const endpoint = q ? "search" : "trending";
     const r = await fetch(`https://api.giphy.com/v1/gifs/${endpoint}?${params}`, { signal: AbortSignal.timeout(5000) });
@@ -83,12 +88,9 @@ app.get("/api/gifs", async (req, res) => {
 const IMAGE_PROMPT_LINES = [
   "Reply to this GIF with a GIF",
   "What happens next?",
-  "What happened right before this?",
-  "Your group chat's reaction to this:",
-  "This person just read your texts. Their reaction:",
-  "Caption this with a GIF",
-  "Your mom walks in and sees this. Her reaction:",
   "The sequel to this GIF:",
+  "Top this GIF",
+  "Your face when you see this:",
 ];
 // Searches used to find fresh meme / celebrity / viral prompt GIFs
 const IMAGE_PROMPT_SEARCHES = ["meme", "reaction", "celebrity", "viral", "fail", "awkward", "shocked", "dramatic", "tiktok", "funny"];
@@ -103,10 +105,11 @@ function slimPromptGif(g) {
   return cleanGif({ id: String(g.id), url, w: img.width, h: img.height });
 }
 
-async function fetchPromptGifs(source) {
-  const hit = promptGifCache.get(source);
+async function fetchPromptGifs(source, rating) {
+  const cacheKey = rating + ":" + source;
+  const hit = promptGifCache.get(cacheKey);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.gifs;
-  const params = new URLSearchParams({ api_key: GIPHY_KEY, limit: "50", rating: RATING });
+  const params = new URLSearchParams({ api_key: GIPHY_KEY, limit: "50", rating });
   let endpoint = "trending";
   if (source !== "__trending__") {
     endpoint = "search";
@@ -116,7 +119,7 @@ async function fetchPromptGifs(source) {
   if (!r.ok) throw new Error("GIPHY " + r.status);
   const data = await r.json();
   const gifs = (data.data || []).map(slimPromptGif).filter(Boolean);
-  promptGifCache.set(source, { at: Date.now(), gifs });
+  promptGifCache.set(cacheKey, { at: Date.now(), gifs });
   return gifs;
 }
 
@@ -127,7 +130,7 @@ async function pickPromptGifs(room, count) {
   let all = [];
   for (const src of sources) {
     try {
-      all = all.concat(await fetchPromptGifs(src));
+      all = all.concat(await fetchPromptGifs(src, ratingFor(room)));
     } catch (e) {
       console.log("Couldn't load prompt GIFs:", e.message);
     }
@@ -223,6 +226,7 @@ function view(room, pid) {
     code: room.code,
     me: pid,
     vip: room.vip,
+    adult: room.adult,
     phase: room.phase,
     round: room.round,
     rounds: ROUNDS,
@@ -258,7 +262,21 @@ function view(room, pid) {
     };
     if (room.phase === "reveal") base.matchup.result = pr.result;
   }
-  if (room.phase === "scores" || room.phase === "final") {
+  base.tiebreak = !!room.tiebreak;
+  if (room.phase === "tie") base.tied = room.tied.map((id) => room.players.get(id)?.name || "?");
+  if (room.phase === "final") base.winners = (room.winners || []).map((id) => room.players.get(id)?.name || "?");
+  if (room.phase === "tbVote" || room.phase === "tbReveal") {
+    const pr = room.prompts[0];
+    base.tb = {
+      id: pr.id,
+      text: pr.text,
+      gifs: pr.order.map((a) => pr.answers[a]),
+      mine: pr.order.indexOf(pid),
+      myVote: pr.votes[pid] !== undefined ? pr.order.indexOf(pr.votes[pid]) : null,
+      result: room.phase === "tbReveal" ? pr.result : null,
+    };
+  }
+  if (room.phase === "scores" || room.phase === "final" || room.phase === "tie") {
     base.board = [...room.players.values()]
       .map((p) => ({ id: p.id, name: p.name, score: p.score }))
       .sort((x, y) => y.score - x.score);
@@ -280,12 +298,14 @@ async function startRound(room) {
   room.round++;
   const order = shuffle([...room.players.keys()]);
   const n = order.length;
-  let pool = PROMPTS.filter((t) => !room.usedPrompts.has(t));
-  if (pool.length < n) {
-    room.usedPrompts.clear();
-    pool = PROMPTS.slice();
-  }
-  const texts = shuffle(pool).slice(0, n);
+  // In 18+ mode about half the text prompts come from the adult list
+  const take = (list, k) => {
+    let pool = list.filter((t) => !room.usedPrompts.has(t));
+    if (pool.length < k) pool = list.slice();
+    return shuffle(pool).slice(0, k);
+  };
+  const adultCount = room.adult ? Math.ceil(n / 2) : 0;
+  const texts = shuffle([...take(PROMPTS.adult, adultCount), ...take(PROMPTS.clean, n - adultCount)]);
   // Swap some text prompts for GIF prompts
   const wantImages = Math.round(n * SHARE_IMAGE_PROMPTS);
   clearTimeout(room.timer);
@@ -322,6 +342,7 @@ function allAnswered(room) {
 }
 
 function startVoting(room) {
+  if (room.tiebreak) return startTiebreakVote(room);
   room.voteIndex = -1;
   nextMatchup(room);
 }
@@ -392,13 +413,86 @@ function reveal(room) {
 
 function showScores(room) {
   if (room.round >= ROUNDS) {
-    room.phase = "final";
-    // After the final leaderboard, the room is deleted and phones go back to the menu.
-    setTimer(room, T_FINAL, () => deleteRoom(room, "Thanks for playing!"));
+    checkForTie(room);
+    return;
   } else {
     room.phase = "scores";
     setTimer(room, T_SCORES, () => startRound(room));
   }
+  broadcast(room);
+}
+
+/* ---------------- Tiebreakers ---------------- */
+
+function leaders(room) {
+  const ps = [...room.players.values()];
+  const top = Math.max(...ps.map((p) => p.score));
+  return ps.filter((p) => p.score === top).map((p) => p.id);
+}
+
+// End of the game: if first place is tied, play a tiebreaker. Otherwise show the winner.
+function checkForTie(room) {
+  room.tiebreak = false;
+  const lead = leaders(room);
+  if (lead.length >= 2 && room.tiebreaks < MAX_TIEBREAKS && lead.some((id) => room.players.get(id).connected)) {
+    room.tied = lead;
+    room.phase = "tie";
+    setTimer(room, T_SCORES, () => startTiebreak(room));
+    broadcast(room);
+    return;
+  }
+  room.winners = lead;
+  room.phase = "final";
+  // After the final leaderboard, the room is deleted and phones go back to the menu.
+  setTimer(room, T_FINAL, () => deleteRoom(room, "Thanks for playing!"));
+  broadcast(room);
+}
+
+// The tied players all answer one prompt; everyone votes.
+function startTiebreak(room) {
+  room.tiebreaks++;
+  room.tiebreak = true;
+  const list = room.adult && Math.random() < 0.5 ? PROMPTS.adult : PROMPTS.clean;
+  let options = list.filter((t) => !room.usedPrompts.has(t));
+  if (!options.length) options = list;
+  const text = shuffle(options)[0];
+  room.usedPrompts.add(text);
+  room.prompts = [{
+    id: `tb${room.tiebreaks}`,
+    text,
+    image: null,
+    authors: room.tied.slice(),
+    answers: {},
+    votes: {},
+    order: [],
+    result: null,
+  }];
+  room.phase = "answer";
+  setTimer(room, T_ANSWER, () => startVoting(room));
+  broadcast(room);
+}
+
+function startTiebreakVote(room) {
+  const pr = room.prompts[0];
+  pr.order = shuffle(pr.authors.filter((a) => pr.answers[a])); // anonymous order
+  if (pr.order.length <= 1) return tiebreakReveal(room);
+  room.phase = "tbVote";
+  setTimer(room, T_VOTE, () => tiebreakReveal(room));
+  broadcast(room);
+}
+
+function tiebreakReveal(room) {
+  const pr = room.prompts[0];
+  const votes = pr.order.map((a) => Object.values(pr.votes).filter((v) => v === a).length);
+  const pts = votes.map((v) => v * TIEBREAK_POINTS);
+  if (pr.order.length === 1) pts[0] = TIEBREAK_POINTS; // only one tied player answered
+  pr.order.forEach((a, i) => {
+    const p = room.players.get(a);
+    if (p) p.score += pts[i];
+  });
+  pr.result = { names: pr.order.map((a) => room.players.get(a)?.name || "?"), votes, pts };
+  room.phase = "tbReveal";
+  setTimer(room, T_REVEAL + 3, () => checkForTie(room));
   broadcast(room);
 }
 
@@ -432,6 +526,11 @@ io.on("connection", (socket) => {
       prompts: [],
       usedPrompts: new Set(),
       usedPromptGifs: new Set(),
+      adult: false,
+      tiebreak: false,
+      tiebreaks: 0,
+      tied: [],
+      winners: null,
       loadingRound: false,
       voteIndex: -1,
       deadline: 0,
@@ -474,6 +573,13 @@ io.on("connection", (socket) => {
     return room;
   }
 
+  socket.on("setAdult", ({ on } = {}) => {
+    const room = myRoom();
+    if (!room || room.vip !== socket.data.pid || room.phase !== "lobby") return;
+    room.adult = !!on;
+    broadcast(room);
+  });
+
   socket.on("start", (_, cb) => {
     const room = myRoom();
     if (!room) return;
@@ -505,6 +611,18 @@ io.on("connection", (socket) => {
     pr.votes[pid] = choice;
     const voters = eligibleVoters(room, pr);
     if (voters.every((p) => pr.votes[p.id] !== undefined)) reveal(room);
+    else broadcast(room);
+  });
+
+  socket.on("tbVote", ({ index } = {}) => {
+    const room = myRoom();
+    if (!room || room.phase !== "tbVote") return;
+    const pid = socket.data.pid;
+    const pr = room.prompts[0];
+    const target = pr.order[index];
+    if (!target || target === pid || pr.votes[pid] !== undefined) return;
+    pr.votes[pid] = target;
+    if (connectedPlayers(room).every((p) => pr.votes[p.id] !== undefined)) tiebreakReveal(room);
     else broadcast(room);
   });
 
