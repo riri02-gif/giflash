@@ -127,6 +127,14 @@ const IMAGE_PROMPT_LINES = [
 ];
 // Searches used to find fresh meme / celebrity / viral prompt GIFs
 const IMAGE_PROMPT_SEARCHES = ["meme", "reaction", "celebrity", "viral", "fail", "awkward", "shocked", "dramatic", "tiktok", "funny"];
+// 18+ mode: meme-page style picture prompts and lines (GIFs use the R rating)
+const ADULT_IMAGE_PROMPT_LINES = [
+  "Your drunk reply to this:",
+  "What happens next at the after-party?",
+  "Top this (18+ edition)",
+  "POV: this is you at 2 AM. Reply:",
+];
+const ADULT_IMAGE_PROMPT_SEARCHES = ["drunk", "hangover", "savage", "cringe", "twerk", "bad decisions", "thirsty", "meme", "party", "sassy"];
 const SHARE_IMAGE_PROMPTS = Number(process.env.IMAGE_PROMPT_SHARE ?? 0.4); // about 40% of prompts are GIFs
 
 const promptGifCache = new Map(); // source -> { at, gifs }
@@ -164,7 +172,8 @@ async function fetchPromptGifs(source, rating) {
 async function pickPromptGifs(room, count) {
   if (!GIPHY_KEY || count <= 0) return [];
   // Start with trending, and only look up more searches if we still need GIFs
-  const sources = ["__trending__", ...shuffle(IMAGE_PROMPT_SEARCHES)];
+  const searches = room.adult ? ADULT_IMAGE_PROMPT_SEARCHES : IMAGE_PROMPT_SEARCHES;
+  const sources = room.adult ? shuffle(searches) : ["__trending__", ...shuffle(searches)];
   let all = [];
   for (const src of sources) {
     const unused = new Set(all.filter((g) => !room.usedPromptGifs.has(g.id)).map((g) => g.id));
@@ -356,7 +365,9 @@ async function startRound(room) {
   const gifs = await pickPromptGifs(room, wantImages);
   room.loadingRound = false;
   if (!rooms.has(room.code)) return; // room closed while we were loading
-  const lines = shuffle(IMAGE_PROMPT_LINES);
+  const lines = room.adult
+    ? [...shuffle(ADULT_IMAGE_PROMPT_LINES), ...shuffle(IMAGE_PROMPT_LINES)]
+    : shuffle(IMAGE_PROMPT_LINES);
   const slots = shuffle([...Array(n).keys()]).slice(0, gifs.length);
   const images = new Array(n).fill(null);
   slots.forEach((slot, i) => {

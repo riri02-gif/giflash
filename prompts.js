@@ -135,6 +135,33 @@ const adult = [
   "What your hangover feels like at 11 AM",
   "Your face when they say 'I've never done this before' and they clearly have",
   "When someone you ghosted is your new coworker",
+
+  // Instagram meme-page humor (18+)
+  "POV: you said 'one drink' and now it's 3 AM at a Waffle House",
+  "Me when he texts 'wyd' at 1 AM",
+  "Nobody: / Me after two White Claws:",
+  "The ick, in one GIF",
+  "When the situationship says 'I'm not ready for a relationship' then dates someone a week later",
+  "Me pretending I didn't just watch your story 4 times",
+  "POV: the group chat finds out who you went home with",
+  "Being delulu is the solulu: your energy",
+  "When you see your ex at the club looking better than you",
+  "Girls' night vs. what actually happens on girls' night",
+  "Me on the dance floor thinking I'm a Rihanna backup dancer",
+  "When the Uber driver hears everything you just said about your ex",
+  "Me getting ready for 3 hours to go somewhere I'll leave in 20 minutes",
+  "When someone says 'let's take a shot' and it's a Tuesday",
+  "Tell me you're down bad without telling me you're down bad",
+  "Your rizz when you're sober vs. after three drinks",
+  "When he says 'I'm not like other guys' and he's exactly like other guys",
+  "POV: your mom finds your vape",
+  "Your Spotify Wrapped after a breakup",
+  "When the bartender says 'last call'",
+  "Me explaining to the group chat why I'm texting him again",
+  "When you wake up to 47 messages in the group chat about what you did last night",
+  "Your face when the hot one at the party is in the corner talking about crypto",
+  "Your toxic trait at 2 AM",
+  "The 'I'm never drinking again' speech, every Sunday",
 ];
 
 module.exports = { clean, adult };
