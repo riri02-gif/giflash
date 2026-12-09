@@ -115,87 +115,6 @@ app.get("/api/gifs", async (req, res) => {
   }
 });
 
-/* ---------------- Image prompts (live from GIPHY) ---------------- */
-
-// Lines shown under a GIF prompt
-const IMAGE_PROMPT_LINES = [
-  "Reply to this GIF with a GIF",
-  "What happens next?",
-  "The sequel to this GIF:",
-  "Top this GIF",
-  "Your face when you see this:",
-];
-// Searches used to find fresh meme / celebrity / viral prompt GIFs
-const IMAGE_PROMPT_SEARCHES = ["meme", "reaction", "celebrity", "viral", "fail", "awkward", "shocked", "dramatic", "tiktok", "funny"];
-// 18+ mode: meme-page style picture prompts and lines (GIFs use the R rating)
-const ADULT_IMAGE_PROMPT_LINES = [
-  "Your drunk reply to this:",
-  "What happens next at the after-party?",
-  "Top this (18+ edition)",
-  "POV: this is you at 2 AM. Reply:",
-];
-const ADULT_IMAGE_PROMPT_SEARCHES = ["drunk", "hangover", "savage", "cringe", "twerk", "bad decisions", "thirsty", "meme", "party", "sassy"];
-const SHARE_IMAGE_PROMPTS = Number(process.env.IMAGE_PROMPT_SHARE ?? 0.4); // about 40% of prompts are GIFs
-
-const promptGifCache = new Map(); // source -> { at, gifs }
-
-function slimPromptGif(g) {
-  const img = (g.images && (g.images.downsized_medium || g.images.fixed_height || g.images.original)) || {};
-  const url = img.url;
-  if (!url) return null;
-  return cleanGif({ id: String(g.id), url, w: img.width, h: img.height });
-}
-
-async function fetchPromptGifs(source, rating) {
-  const cacheKey = rating + ":" + source;
-  const hit = promptGifCache.get(cacheKey);
-  if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000) return hit.gifs;
-  const params = new URLSearchParams({ limit: "50", rating });
-  let endpoint = "trending";
-  if (source !== "__trending__") {
-    endpoint = "search";
-    params.set("q", source);
-  }
-  let data;
-  try {
-    data = await giphyCall(endpoint, params);
-  } catch (e) {
-    if (hit) return hit.gifs; // older GIFs are better than none
-    throw e;
-  }
-  const gifs = (data.data || []).map(slimPromptGif).filter(Boolean);
-  promptGifCache.set(cacheKey, { at: Date.now(), gifs });
-  return gifs;
-}
-
-// Pick `count` fresh GIFs for prompts. Returns fewer (or none) if GIPHY is unavailable.
-async function pickPromptGifs(room, count) {
-  if (!GIPHY_KEY || count <= 0) return [];
-  // Start with trending, and only look up more searches if we still need GIFs
-  const searches = room.adult ? ADULT_IMAGE_PROMPT_SEARCHES : IMAGE_PROMPT_SEARCHES;
-  const sources = room.adult ? shuffle(searches) : ["__trending__", ...shuffle(searches)];
-  let all = [];
-  for (const src of sources) {
-    const unused = new Set(all.filter((g) => !room.usedPromptGifs.has(g.id)).map((g) => g.id));
-    if (unused.size >= count * 2) break;
-    try {
-      all = all.concat(await fetchPromptGifs(src, ratingFor(room)));
-    } catch (e) {
-      console.log("Couldn't load prompt GIFs:", e.message);
-      break;
-    }
-  }
-  const seen = new Set();
-  const fresh = shuffle(all).filter((g) => {
-    if (seen.has(g.id) || room.usedPromptGifs.has(g.id)) return false;
-    seen.add(g.id);
-    return true;
-  });
-  const picked = fresh.slice(0, count);
-  picked.forEach((g) => room.usedPromptGifs.add(g.id));
-  return picked;
-}
-
 /* ---------------- Rooms ---------------- */
 
 const rooms = new Map(); // code -> room
@@ -292,7 +211,7 @@ function view(room, pid) {
   if (room.phase === "answer") {
     base.myPrompts = room.prompts
       .filter((pr) => pr.authors.includes(pid))
-      .map((pr) => ({ id: pr.id, text: pr.text, image: pr.image || null, done: !!pr.answers[pid] }));
+      .map((pr) => ({ id: pr.id, text: pr.text, done: !!pr.answers[pid] }));
     base.done = [...room.players.values()]
       .filter((p) => room.prompts.every((pr) => !pr.authors.includes(p.id) || pr.answers[p.id]))
       .map((p) => p.id);
@@ -304,7 +223,6 @@ function view(room, pid) {
       n: room.voteIndex + 1,
       of: room.prompts.length,
       text: pr.text,
-      image: pr.image || null,
       gifs: [pr.answers[a] || null, pr.answers[b] || null],
       canVote: room.phase === "vote" && !pr.authors.includes(pid) && !!me,
       myVote: pr.votes[pid] ?? null,
@@ -345,9 +263,7 @@ function broadcast(room) {
 
 /* ---------------- Game flow ---------------- */
 
-async function startRound(room) {
-  if (room.loadingRound) return;
-  room.loadingRound = true;
+function startRound(room) {
   room.round++;
   const order = shuffle([...room.players.keys()]);
   const n = order.length;
@@ -359,27 +275,11 @@ async function startRound(room) {
   };
   const adultCount = room.adult ? Math.ceil(n / 2) : 0;
   const texts = shuffle([...take(PROMPTS.adult, adultCount), ...take(PROMPTS.clean, n - adultCount)]);
-  // Swap some text prompts for GIF prompts
-  const wantImages = Math.round(n * SHARE_IMAGE_PROMPTS);
-  clearTimeout(room.timer);
-  const gifs = await pickPromptGifs(room, wantImages);
-  room.loadingRound = false;
-  if (!rooms.has(room.code)) return; // room closed while we were loading
-  const lines = room.adult
-    ? [...shuffle(ADULT_IMAGE_PROMPT_LINES), ...shuffle(IMAGE_PROMPT_LINES)]
-    : shuffle(IMAGE_PROMPT_LINES);
-  const slots = shuffle([...Array(n).keys()]).slice(0, gifs.length);
-  const images = new Array(n).fill(null);
-  slots.forEach((slot, i) => {
-    images[slot] = gifs[i];
-    texts[slot] = lines[i % lines.length];
-  });
-  texts.forEach((t, k) => { if (!images[k]) room.usedPrompts.add(t); });
+  texts.forEach((t) => room.usedPrompts.add(t));
   // Every prompt goes to two players; every player gets two prompts.
   room.prompts = texts.map((text, k) => ({
     id: `${room.round}-${k}`,
     text,
-    image: images[k],
     authors: [order[k], order[(k + 1) % n]],
     answers: {},
     votes: {},
@@ -515,7 +415,6 @@ function startTiebreak(room) {
   room.prompts = [{
     id: `tb${room.tiebreaks}`,
     text,
-    image: null,
     authors: room.tied.slice(),
     answers: {},
     votes: {},
@@ -580,13 +479,11 @@ io.on("connection", (socket) => {
       round: 0,
       prompts: [],
       usedPrompts: new Set(),
-      usedPromptGifs: new Set(),
       adult: false,
       tiebreak: false,
       tiebreaks: 0,
       tied: [],
       winners: null,
-      loadingRound: false,
       voteIndex: -1,
       deadline: 0,
       timer: null,

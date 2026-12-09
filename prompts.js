@@ -94,6 +94,33 @@ const clean = [
   "Your soul leaving your body during a 3-hour lecture",
   "Two kids in a trench coat trying to buy a movie ticket",
   "What you'd do with 24 hours of being invisible",
+
+  // College life + more out of pocket
+  "Your face when the professor says 'this won't be on the exam' and it's on the exam",
+  "You at 11:58 PM submitting an assignment due at 11:59",
+  "When the group project member finally replies after 3 days",
+  "Your sleep schedule during finals week",
+  "When the dining hall has your favorite food",
+  "You walking into the 8 AM you've skipped all semester",
+  "When your roommate eats your leftovers",
+  "Your bank account after one Target run",
+  "When someone asks 'what are your plans after graduation?'",
+  "Checking your grade after the final",
+  "When the Wi-Fi goes out during an online exam",
+  "Your energy on the first warm day of spring",
+  "When your mom calls and asks 'how's school going?'",
+  "You trying to stay awake in a 3-hour lab",
+  "When you finally get the code to compile",
+  "A goose that just committed tax fraud",
+  "What your Roomba does when you leave the house",
+  "Your cat's LinkedIn profile picture",
+  "The NPC who gives you the side quest",
+  "When the microwave beeps but you're still 30 seconds away",
+  "Your brain playing a random song from 2012 at 3 AM",
+  "What the fish in the dentist office tank are thinking",
+  "Your last brain cell trying to parallel park",
+  "A squirrel that just found out about coffee",
+  "When the vending machine eats your dollar",
 ];
 
 const adult = [
@@ -162,6 +189,23 @@ const adult = [
   "Your face when the hot one at the party is in the corner talking about crypto",
   "Your toxic trait at 2 AM",
   "The 'I'm never drinking again' speech, every Sunday",
+
+  // More 18+
+  "Your face when they say 'I'll Venmo you' and never do",
+  "Me after one sip of a Four Loko",
+  "When you match with your TA on Hinge",
+  "The morning after you said 'I love you guys' to the whole party",
+  "POV: you're the sober one at the party",
+  "When the hookup asks to stay for breakfast",
+  "Your face when the party gets busted",
+  "When your drunk friend starts crying about their ex",
+  "Me checking my bank account after a weekend in Vegas",
+  "When the 'chill night in' turns into a 4 AM night",
+  "POV: you're texting your ex and your friends grab your phone",
+  "When the one you've been flirting with brings a date",
+  "Your face when someone pulls out a karaoke mic at 2 AM",
+  "When someone says 'I'm not drunk' for the fifth time",
+  "The friend who disappears at every party and shows up at brunch",
 ];
 
 module.exports = { clean, adult };
